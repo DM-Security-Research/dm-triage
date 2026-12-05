@@ -1,0 +1,32 @@
+# Small offline rule set for the demo (use --semgrep-config examples/semgrep-rules.yml).
+# For real targets prefer registry packs such as p/default or p/owasp-top-ten.
+rules:
+  - id: sql-string-formatting
+    languages: [python]
+    severity: ERROR
+    message: SQL query built with string formatting; use parameterized queries.
+    metadata:
+      cwe: ["CWE-89: SQL Injection"]
+    pattern-either:
+      - pattern: |
+          $Q = "..." % $X
+          ...
+          $CONN.execute($Q, ...)
+      - pattern: $CONN.execute("..." % $X, ...)
+      - pattern: $CONN.execute("..." + $X, ...)
+  - id: subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: subprocess called with shell=True and a non-literal command.
+    metadata:
+      cwe: ["CWE-78: OS Command Injection"]
+    patterns:
+      - pattern: subprocess.$F($CMD, ..., shell=True, ...)
+      - pattern-not: subprocess.$F("...", ..., shell=True, ...)
+  - id: flask-debug-enabled
+    languages: [python]
+    severity: WARNING
+    message: Flask debug mode exposes the Werkzeug debugger.
+    metadata:
+      cwe: ["CWE-489: Active Debug Code"]
+    pattern: $APP.run(..., debug=True, ...)

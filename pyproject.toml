@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dm-triage"
+version = "0.1.0"
+description = "Multi-analyzer SAST orchestration with LLM-assisted triage (Semgrep, Bandit, Gitleaks, OSV-Scanner)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Cesar David Menendez", email = "security.research.dm@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["security", "sast", "semgrep", "llm", "triage", "sarif", "bug-bounty"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+]
+
+[project.optional-dependencies]
+analyzers = ["semgrep", "bandit"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+dm-triage = "dmtriage.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/DM-Security-Research/dm-triage"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
