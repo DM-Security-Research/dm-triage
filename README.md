@@ -105,6 +105,10 @@ pytest
 
 Contributions welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Acknowledgments
+
+- u/Imaginary-Cress-1031 (Reddit, r/SideProject): suggested testing nearby same-CWE findings that are really distinct, shuffling input order and shifting line numbers to check determinism, keeping each tool's original rule and location on merged findings, and documenting the trade-offs. This led to the stricter, auditable correlation in v0.1.x.
+
 ## License
 
 [MIT](LICENSE) © 2026 Cesar David Menendez · [dm-security-research.github.io](https://dm-security-research.github.io)
