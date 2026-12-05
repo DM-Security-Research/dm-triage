@@ -20,6 +20,7 @@
 - **Location:** `app.py:15`
 - **Severity:** high · corroborated
 - **CWE:** CWE-89
+- **Merged from:** bandit `B608` (line 15); semgrep `examples.sql-string-formatting` (line 15)
 - **Analyzer message:** SQL query built with string formatting; use parameterized queries. [bandit] Possible SQL injection vector through string-based query construction.
 - **Triage:** [mock] Reported independently by several analyzers.
 
@@ -27,6 +28,7 @@
 - **Location:** `app.py:23`
 - **Severity:** high · corroborated
 - **CWE:** CWE-78
+- **Merged from:** bandit `B602` (line 23); semgrep `examples.subprocess-shell-true` (line 23)
 - **Analyzer message:** subprocess call with shell=True identified, security issue. [semgrep] subprocess called with shell=True and a non-literal command.
 - **Triage:** [mock] Reported independently by several analyzers.
 

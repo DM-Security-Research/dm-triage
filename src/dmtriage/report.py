@@ -30,7 +30,7 @@ def to_sarif(findings: list[Finding]) -> str:
             "level": _SARIF_LEVEL[f.severity],
             "message": {"text": (f.message or f.title)[:2000]},
             "partialFingerprints": {"dmTriage/v1": f.fingerprint},
-            "properties": {"sources": f.sources, "verdict": f.verdict,
+            "properties": {"sources": f.sources, "origins": f.origins, "verdict": f.verdict,
                            "confidence": f.confidence},
             "locations": [{"physicalLocation": {
                 "artifactLocation": {"uri": f.path},
@@ -79,6 +79,9 @@ def to_markdown(findings: list[Finding], meta: dict) -> str:
                   f"- **Location:** `{f.path}:{f.line}`",
                   f"- **Severity:** {f.severity}" + (" · corroborated" if f.corroborated else ""),
                   f"- **CWE:** {', '.join(f.cwe) or 'n/a'}"]
+        if f.corroborated or len(f.origins) > 1:
+            lines.append("- **Merged from:** " + "; ".join(
+                f"{o['tool']} `{o['rule_id']}` (line {o['line']})" for o in f.origins))
         if f.message:
             lines.append(f"- **Analyzer message:** {_esc(f.message[:600])}")
         if f.rationale:

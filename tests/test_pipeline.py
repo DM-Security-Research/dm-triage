@@ -66,3 +66,66 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
     assert code == 1
     assert len(data["findings"]) == 1 and data["findings"][0]["verdict"] == "true_positive"
     assert (out / "results.sarif").exists() and (out / "report.md").exists()
+
+
+# --- correlation edge cases -------------------------------------------------
+
+import itertools
+import random
+
+
+def test_same_tool_different_rules_never_merge_even_with_shared_cwe():
+    out = correlate([f("semgrep", 10, rule="r1"), f("semgrep", 11, rule="r2")])
+    assert len(out) == 2
+
+
+def test_same_tool_same_rule_duplicates_are_deduplicated():
+    out = correlate([f("semgrep", 10, rule="r1"), f("semgrep", 11, rule="r1")])
+    assert len(out) == 1 and not out[0].corroborated
+
+
+def test_cross_tool_same_cwe_but_distinct_issue_at_window_edge():
+    # three lines apart: outside the +-2 window, so two different issues stay separate
+    assert len(correlate([f("semgrep", 10), f("bandit", 13)])) == 2
+    assert len(correlate([f("semgrep", 10), f("bandit", 12)])) == 1
+
+
+def test_origins_preserve_original_rule_and_line():
+    (m,) = correlate([f("semgrep", 10, rule="sg.rule", sev="high"), f("bandit", 11, rule="B608")])
+    assert m.origins == [
+        {"tool": "bandit", "rule_id": "B608", "line": 11},
+        {"tool": "semgrep", "rule_id": "sg.rule", "line": 10},
+    ]
+
+
+def _snapshot(findings):
+    return [(x.path, x.line, x.severity, x.rule_id, x.sources, x.origins) for x in findings]
+
+
+def _fixture(shift=0):
+    return [
+        f("semgrep", 10 + shift, rule="a", sev="high"),
+        f("bandit", 11 + shift, rule="B1"),
+        f("gitleaks", 40 + shift, cwe=("CWE-798",), rule="k"),
+        f("semgrep", 40 + shift, cwe=("CWE-798",), rule="k2"),
+        f("bandit", 70 + shift, cwe=("CWE-78",), rule="B2"),
+        f("semgrep", 71 + shift, cwe=("CWE-78",), rule="s2"),
+    ]
+
+
+def test_result_is_independent_of_input_order():
+    base = _snapshot(correlate(_fixture()))
+    rng = random.Random(7)
+    for _ in range(50):
+        items = _fixture()
+        rng.shuffle(items)
+        assert _snapshot(correlate(items)) == base
+    for perm in itertools.islice(itertools.permutations(_fixture()), 120):
+        assert _snapshot(correlate(list(perm))) == base
+
+
+def test_shifting_all_lines_keeps_the_same_grouping():
+    a = correlate(_fixture(0))
+    b = correlate(_fixture(37))
+    shape = lambda fs: sorted((tuple(x.sources), x.severity, len(x.origins)) for x in fs)
+    assert shape(a) == shape(b)

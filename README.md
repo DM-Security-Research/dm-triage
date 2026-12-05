@@ -71,11 +71,22 @@ Output: [examples/sample-report.md](examples/sample-report.md). Semgrep and Band
 | `--no-llm` | off | Skip triage |
 | `--fail-on` | off | Exit 1 on findings at/above a severity (false positives excluded) |
 
+## How correlation works (and its trade-offs)
+
+Two findings are merged only if they are in the same file, within ±2 lines, and:
+
+- they come from the **same tool and rule** (a duplicate), or
+- they come from **different tools** that share a CWE (or one reports no CWE).
+
+Two different rules from the same tool are **never** merged, even on adjacent lines with the same CWE: that is two observations, not independent confirmation. Each merged finding keeps every original `(tool, rule, line)` in `origins` (shown as "Merged from" in the Markdown report and in the SARIF properties), so any merge can be audited. Output is deterministic and does not depend on analyzer order; tests shuffle inputs and shift line numbers to check this.
+
+Known limits: the ±2 line window is a heuristic. Two genuinely different issues on adjacent lines reported by different tools with the same CWE will still be merged; a real issue reported 3+ lines apart by two tools will not be. If you hit a case like this, please open an issue with the two findings.
+
 ## Design notes
 
 - **Privacy:** secret findings are never sent to the LLM, and secret values are never copied into reports.
 - **Prompt injection:** source code is sent as delimited, untrusted data and the model is instructed to ignore instructions inside it. Verdicts are advisory: always review before acting.
-- **Conservative merging:** findings with different CWEs stay separate even on the same line.
+- **Conservative merging:** see above. Different CWEs, or different rules from one tool, stay separate.
 - **No runtime dependencies:** standard library only; analyzers are external CLIs.
 
 ## Development

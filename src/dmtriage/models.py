@@ -40,6 +40,8 @@ class Finding:
     message: str = ""
     cwe: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
+    # Every original (tool, rule, line) behind this finding, kept so merges can be audited
+    origins: list[dict] = field(default_factory=list)
     # Filled in by the LLM triage stage
     verdict: str | None = None  # true_positive | false_positive | uncertain
     confidence: float | None = None
@@ -52,6 +54,8 @@ class Finding:
         self.cwe = sorted({c.upper().split(":")[0].strip() for c in self.cwe if c})
         if not self.sources:
             self.sources = [self.tool]
+        if not self.origins:
+            self.origins = [{"tool": self.tool, "rule_id": self.rule_id, "line": self.line}]
 
     @property
     def corroborated(self) -> bool:
