@@ -102,6 +102,18 @@ git worktree add --detach ../dm-triage-v01 e26d6b155c12f8b55abf62b13fa918f9fa0f4
 python benchmarks/correlation.py --source ../dm-triage-v01/src
 ```
 
+Measured on the baseline and v0.2.0 candidate:
+
+| Metric | v0.1.0 | v0.2.0 |
+|---|---:|---:|
+| Exact clusters (cases) | 7/10 | 10/10 |
+| Pairwise precision | 50% | 100% |
+| Pairwise recall | 100% | 100% |
+| False merge pairs | 6 | 0 |
+| Pytest cases | 17 | 31 |
+
+See [benchmark results and limitations](benchmarks/RESULTS.md) for the exact revisions and CI evidence.
+
 The corpus is deliberately targeted and is **not** evidence of real-world LLM
 accuracy, scanner recall, or general vulnerability detection quality. The mock
 provider is a demo heuristic, not a security verdict.
