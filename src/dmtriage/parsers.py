@@ -13,8 +13,14 @@ def _rel(path: str, root: str | None) -> str:
     if not root:
         return path
     try:
-        return str(Path(path).resolve().relative_to(Path(root).resolve()))
-    except (ValueError, OSError):
+        base = Path(root).resolve()
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            # Some CLIs emit paths relative to cwd, others relative to target.
+            cwd_path = candidate.resolve()
+            candidate = cwd_path if cwd_path.is_relative_to(base) else base / candidate
+        return str(candidate.resolve().relative_to(base))
+    except (ValueError, OSError, RuntimeError):
         return path
 
 

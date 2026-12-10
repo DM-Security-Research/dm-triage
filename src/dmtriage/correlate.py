@@ -1,17 +1,12 @@
-"""Conservative cross-tool correlation.
+"""Deterministic complete-link correlation of raw analyzer findings.
 
-Two findings are merged only when they are in the same file and within a small
-line window, and one of these holds:
-  * same tool and same rule (a duplicate report), or
-  * different tools that share a CWE, or where one of them reports no CWE.
-Two different rules from the SAME tool are never merged, even if they share a
-CWE: that is two distinct observations, not independent confirmation.
-
-The merged finding keeps the highest severity, records every tool that agreed,
-and keeps each original (tool, rule, line) in `origins` so a merge can be
-audited. Output does not depend on the order the analyzers were run in.
+Every pair in a cluster must be compatible. This prevents transitive bridges
+from silently merging incompatible rules, CWEs or locations. Proximity remains
+a heuristic, not proof of a common root cause.
 """
 from __future__ import annotations
+
+from copy import deepcopy
 
 from .models import Finding, severity_rank
 
@@ -19,7 +14,7 @@ LINE_WINDOW = 2
 
 
 def _compatible(a: Finding, b: Finding) -> bool:
-    if a.path != b.path or a.line == 0 or b.line == 0:
+    if a.path != b.path or a.line <= 0 or b.line <= 0:
         return False
     if abs(a.line - b.line) > LINE_WINDOW:
         return False
@@ -32,32 +27,44 @@ def _origin_key(o: dict) -> tuple:
     return (o["tool"], o["rule_id"], o["line"])
 
 
-def _merge(a: Finding, b: Finding) -> Finding:
-    # Ties on severity are broken by tool name so the result never depends on input order.
-    keep, other = sorted((a, b), key=lambda f: (-severity_rank(f.severity), f.tool, f.rule_id))
-    keep.sources = sorted(set(keep.sources) | set(other.sources))
-    keep.origins = sorted({_origin_key(o): o for o in keep.origins + other.origins}.values(),
+def _order(f: Finding) -> tuple:
+    return (f.path, f.line, f.tool, f.rule_id, -severity_rank(f.severity),
+            f.title, tuple(f.cwe), f.message)
+
+
+def _combine(group: list[Finding]) -> Finding:
+    representative = min(group, key=lambda f: (-severity_rank(f.severity), f.tool,
+                                              f.rule_id, _order(f)))
+    keep = deepcopy(representative)
+    keep.sources = sorted({s for f in group for s in f.sources})
+    keep.origins = sorted({_origin_key(o): o for f in group for o in f.origins}.values(),
                           key=_origin_key)
-    keep.cwe = sorted(set(keep.cwe) | set(other.cwe))
-    if other.message and other.message not in keep.message:
-        keep.message = f"{keep.message}\n[{other.tool}] {other.message}".strip()
+    keep.cwe = sorted({c for f in group for c in f.cwe})
+    seen = {keep.message}
+    messages = [keep.message] if keep.message else []
+    for f in group:
+        if f.message and f.message not in seen:
+            messages.append(f"[{f.tool}] {f.message}")
+            seen.add(f.message)
+    keep.message = "\n".join(messages)
     return keep
 
 
 def correlate(findings: list[Finding]) -> list[Finding]:
-    ordered = sorted(findings, key=lambda f: (f.path, f.line, f.tool, f.rule_id, f.message))
-    merged: list[Finding] = []
-    for f in ordered:
-        absorbed = False
-        for i in range(len(merged) - 1, -1, -1):
-            m = merged[i]
-            if m.path != f.path or f.line - m.line > LINE_WINDOW:
-                break  # sorted input: nothing earlier can match
-            if _compatible(m, f):
-                merged[i] = _merge(m, f)
-                absorbed = True
+    """Group raw findings without mutating the inputs or chaining matches."""
+    groups: list[list[Finding]] = []
+    for f in sorted(findings, key=_order):
+        matched = False
+        for group in reversed(groups):
+            anchor = group[0]
+            if anchor.path != f.path or f.line - anchor.line > LINE_WINDOW:
                 break
-        if not absorbed:
-            merged.append(f)
-    return sorted(merged, key=lambda f: (-severity_rank(f.severity), not f.corroborated,
-                                         f.path, f.line, f.tool, f.rule_id))
+            if all(_compatible(member, f) for member in group):
+                group.append(f)
+                matched = True
+                break
+        if not matched:
+            groups.append([f])
+    return sorted((_combine(g) for g in groups),
+                  key=lambda f: (-severity_rank(f.severity), not f.corroborated,
+                                 f.path, f.line, f.tool, f.rule_id))

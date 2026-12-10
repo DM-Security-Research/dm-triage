@@ -26,7 +26,7 @@ def cmd_scan(args) -> int:
         print(f"error: {target} is not a directory", file=sys.stderr)
         return 2
     try:
-        provider = make_provider(args.llm, args.model, args.base_url)
+        provider = make_provider("mock") if args.no_llm else make_provider(args.llm, args.model, args.base_url)
     except LLMError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -35,7 +35,11 @@ def cmd_scan(args) -> int:
     langs = ", ".join(f"{k} ({v})" for k, v in inv.languages.most_common()) or "none detected"
     print(f"[*] {inv.files} files · languages: {langs} · lockfiles: {len(inv.lockfiles)}")
 
-    wanted = set(args.tools.split(",")) if args.tools else None
+    wanted = {name.strip() for name in args.tools.split(",")} if args.tools is not None else None
+    unknown = (wanted or set()) - {an.name for an in ANALYZERS}
+    if unknown:
+        print(f"error: unknown analyzers: {', '.join(sorted(unknown))}", file=sys.stderr)
+        return 2
     findings, status = [], {}
     for an in ANALYZERS:
         if wanted and an.name not in wanted:
@@ -71,10 +75,15 @@ def cmd_scan(args) -> int:
     paths = write_reports(args.out, findings, meta)
     print(f"[+] reports: {paths['markdown']}, {paths['json']}, {paths['sarif']}")
 
+    # A failed or empty scan must never be mistaken for a clean scan.
+    incomplete = any(state in {"missing", "failed"} for state in status.values())
+    if not any(state == "ok" for state in status.values()) or (args.strict_analyzers and incomplete):
+        print("[!] scan incomplete: inspect analyzer statuses in the report", file=sys.stderr)
+        return 2
     if args.fail_on:
         gate = severity_rank(args.fail_on)
-        blocking = [f for f in findings
-                    if severity_rank(f.severity) >= gate and f.verdict != "false_positive"]
+        # LLM verdicts are advisory, including false_positive from the mock.
+        blocking = [f for f in findings if severity_rank(f.severity) >= gate]
         if blocking:
             print(f"[!] {len(blocking)} finding(s) at or above '{args.fail_on}'")
             return 1
@@ -100,7 +109,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--base-url", default="", help="custom endpoint (OpenAI-compatible etc.)")
     s.add_argument("--max-llm", type=int, default=25, help="max LLM calls per run")
     s.add_argument("--no-llm", action="store_true", help="skip triage")
-    s.add_argument("--fail-on", choices=SEVERITIES, help="exit 1 if findings at/above this level")
+    s.add_argument("--fail-on", choices=SEVERITIES, help="exit 1 on findings at/above this level, regardless of verdict")
+    s.add_argument("--strict-analyzers", action="store_true",
+                   help="exit 2 if any applicable selected analyzer is missing or fails")
     s.set_defaults(func=cmd_scan)
     return p
 
