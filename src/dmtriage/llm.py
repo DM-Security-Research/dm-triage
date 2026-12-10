@@ -7,7 +7,9 @@ Providers use only the standard library (urllib), so there are no SDK deps.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
 import re
 import urllib.error
@@ -36,12 +38,15 @@ class LLMError(RuntimeError):
 
 
 def code_context(root: str, finding: Finding) -> str:
-    path = Path(root, finding.path)
-    if finding.line <= 0 or not path.is_file():
-        return "(no source context available)"
     try:
+        base = Path(root).resolve()
+        path = (base / finding.path).resolve()
+        if not path.is_relative_to(base):
+            return "(source outside scan root; context withheld)"
+        if finding.line <= 0 or not path.is_file():
+            return "(no source context available)"
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    except (OSError, RuntimeError):
         return "(source unreadable)"
     start = max(1, finding.line - CONTEXT_LINES)
     end = min(len(lines), finding.line + CONTEXT_LINES)
@@ -71,7 +76,8 @@ def parse_verdict(text: str) -> dict:
         raise LLMError(f"invalid JSON from model: {exc}") from exc
     verdict = str(data.get("verdict", "uncertain")).lower()
     try:
-        confidence = max(0.0, min(1.0, float(data.get("confidence", 0.5))))
+        confidence = float(data.get("confidence", 0.5))
+        confidence = max(0.0, min(1.0, confidence)) if math.isfinite(confidence) else 0.5
     except (TypeError, ValueError):
         confidence = 0.5
     return {
@@ -162,7 +168,8 @@ PROVIDERS = {"mock": MockProvider, "anthropic": AnthropicProvider, "openai": Ope
 def make_provider(name: str, model: str = "", base_url: str = "") -> Provider:
     if name not in PROVIDERS:
         raise LLMError(f"unknown provider '{name}' (choose: {', '.join(PROVIDERS)})")
-    return PROVIDERS[name](model=model, base_url=base_url)
+    defaults = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-4o-mini"}
+    return PROVIDERS[name](model=model or defaults.get(name, ""), base_url=base_url)
 
 
 def triage(findings: list[Finding], root: str, provider: Provider, cache: Cache | None = None,
@@ -176,7 +183,14 @@ def triage(findings: list[Finding], root: str, provider: Provider, cache: Cache 
             f.fix = "Remove the secret from the code and history, then rotate it."
             stats["skipped"] += 1
             continue
-        key = f"{provider.name}:{provider.model}:{f.fingerprint}"
+        prompt = build_prompt(f, code_context(root, f))
+        # Cache the actual request, not just the location of the finding.
+        # A changed source excerpt, analyzer message, model, endpoint, or
+        # system prompt must trigger a fresh review.
+        identity = json.dumps(["v2", str(Path(root).resolve()), provider.name,
+                               provider.model, provider.base_url, SYSTEM_PROMPT, prompt],
+                              ensure_ascii=False, separators=(",", ":"))
+        key = "v2:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
         result = cache.get(key) if cache else None
         if result:
             stats["cache_hits"] += 1
@@ -186,7 +200,7 @@ def triage(findings: list[Finding], root: str, provider: Provider, cache: Cache 
         else:
             stats["llm_calls"] += 1
             try:
-                reply = provider.complete(SYSTEM_PROMPT, build_prompt(f, code_context(root, f)))
+                reply = provider.complete(SYSTEM_PROMPT, prompt)
                 result = parse_verdict(reply)
             except LLMError as exc:
                 stats["errors"] += 1

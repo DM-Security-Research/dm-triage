@@ -11,7 +11,7 @@ Static analysis tools are noisy: each one reports its own duplicates and false p
 2. **Normalizes** Semgrep, Bandit, Gitleaks and OSV-Scanner output into one finding model.
 3. **Correlates** findings conservatively across tools (same file, ±2 lines, compatible CWE) and ranks corroborated ones first.
 4. **Triages** each finding with an LLM (Claude, any OpenAI-compatible API, or an offline mock), returning a verdict, confidence, rationale and fix.
-5. **Reports** to Markdown, JSON and SARIF 2.1.0 (uploadable to GitHub code scanning), with a `--fail-on` gate for CI.
+5. **Reports** to Markdown, JSON and SARIF 2.1.0 (uploadable to GitHub code scanning), with a `--fail-on` gate for CI (LLM verdicts never suppress the gate).
 
 > ⚠️ Scan only code you own or are authorized to test. See [SECURITY.md](SECURITY.md).
 
@@ -37,7 +37,7 @@ dm-triage scan path/to/repo --llm openai \
   --base-url https://openrouter.ai/api/v1 --model <model>      # any OpenAI-compatible API
 ```
 
-Verdicts are cached in SQLite, and `--max-llm` caps the number of calls per run.
+Verdicts are cached in SQLite by target, request contents, model and endpoint, and `--max-llm` caps the number of calls per run. Cache v2 intentionally does not reuse old location-only entries.
 
 ### Demo
 
@@ -51,7 +51,7 @@ Output: [examples/sample-report.md](examples/sample-report.md). Semgrep and Band
 
 ```yaml
 - run: pip install "dm-triage[analyzers] @ git+https://github.com/DM-Security-Research/dm-triage"
-- run: dm-triage scan . --no-llm --fail-on high -o dm-triage-out
+- run: dm-triage scan . --tools semgrep,bandit --no-llm --strict-analyzers --fail-on high -o dm-triage-out
 - uses: github/codeql-action/upload-sarif@v3
   if: always()
   with: { sarif_file: dm-triage-out/results.sarif }
@@ -69,7 +69,8 @@ Output: [examples/sample-report.md](examples/sample-report.md). Semgrep and Band
 | `--model`, `--base-url` | — | Model and custom endpoint |
 | `--max-llm` | `25` | Max LLM calls per run |
 | `--no-llm` | off | Skip triage |
-| `--fail-on` | off | Exit 1 on findings at/above a severity (false positives excluded) |
+| `--fail-on` | off | Exit 1 on findings at/above a severity, regardless of LLM verdict |
+| `--strict-analyzers` | off | Exit 2 if an applicable selected analyzer is missing or fails |
 
 ## How correlation works (and its trade-offs)
 
@@ -78,16 +79,42 @@ Two findings are merged only if they are in the same file, within ±2 lines, and
 - they come from the **same tool and rule** (a duplicate), or
 - they come from **different tools** that share a CWE (or one reports no CWE).
 
-Two different rules from the same tool are **never** merged, even on adjacent lines with the same CWE: that is two observations, not independent confirmation. Each merged finding keeps every original `(tool, rule, line)` in `origins` (shown as "Merged from" in the Markdown report and in the SARIF properties), so any merge can be audited. Output is deterministic and does not depend on analyzer order; tests shuffle inputs and shift line numbers to check this.
+Every raw member of a cluster must be compatible with every other member. A third finding can no longer bridge different rules, incompatible CWEs, or lines more than two apart. Two different rules from the same tool are **never** merged, even on adjacent lines with the same CWE: that is two observations, not independent confirmation. Each merged finding keeps every original `(tool, rule, line)` in `origins` (shown as "Merged from" in the Markdown report and in the SARIF properties), so any merge can be audited. Output is deterministic and does not depend on analyzer order; tests shuffle inputs and shift line numbers to check this.
 
-Known limits: the ±2 line window is a heuristic. Two genuinely different issues on adjacent lines reported by different tools with the same CWE will still be merged; a real issue reported 3+ lines apart by two tools will not be. If you hit a case like this, please open an issue with the two findings.
+Known limits: the ±2 line window is a heuristic; complete-link grouping is deterministic but does not prove a shared root cause. Ambiguous compatible clusters can still be overmerged or split. Two genuinely different issues on adjacent lines reported by different tools with the same CWE will still be merged; a real issue reported 3+ lines apart by two tools will not be. If you hit a case like this, please open an issue with the two findings.
 
 ## Design notes
 
-- **Privacy:** secret findings are never sent to the LLM, and secret values are never copied into reports.
+- **Privacy:** Gitleaks secret findings are not sent to the LLM, and the Gitleaks parser does not copy the Secret or Match fields. Source context resolved outside the scan root is withheld. Other source excerpts and analyzer messages may still contain sensitive data; use `--no-llm` for confidential scans or an approved provider.
 - **Prompt injection:** source code is sent as delimited, untrusted data and the model is instructed to ignore instructions inside it. Verdicts are advisory: always review before acting.
 - **Conservative merging:** see above. Different CWEs, or different rules from one tool, stay separate.
 - **No runtime dependencies:** standard library only; analyzers are external CLIs.
+
+## v0.2.0: measurable regression benchmark
+
+A small synthetic corpus of 10 labeled scenarios (23 raw findings) tests pairwise
+merge precision/recall, exact clusters and conservation of origins. It includes
+three transitive-merge regressions and normal agreement/negative controls.
+
+```bash
+python benchmarks/correlation.py
+git worktree add --detach ../dm-triage-v01 e26d6b155c12f8b55abf62b13fa918f9fa0f4337
+python benchmarks/correlation.py --source ../dm-triage-v01/src
+```
+
+The corpus is deliberately targeted and is **not** evidence of real-world LLM
+accuracy, scanner recall, or general vulnerability detection quality. The mock
+provider is a demo heuristic, not a security verdict.
+
+CI exit codes: 0 = no configured gate violation and at least one analyzer
+succeeded; 1 = severity gate violation; 2 = invalid configuration or incomplete
+scan (zero successful analyzers, or a missing/failed applicable analyzer in
+strict mode). Reports retain analyzer statuses. Select only installed tools
+with `--tools` if using strict mode.
+
+The composite action in `action.yml` runs offline triage with Semgrep/Bandit by
+default (Semgrep rules may require network access). Use a reviewed commit SHA
+when referencing it from another repository.
 
 ## Development
 
@@ -100,8 +127,9 @@ pytest
 
 - [ ] More analyzers (CodeQL, Slither, gosec, Brakeman)
 - [ ] Data-flow context for the LLM (callers/callees of the flagged line)
-- [ ] Published benchmark of LLM triage accuracy on labelled datasets
-- [ ] GitHub Action wrapper
+- [ ] Independent benchmark of LLM triage accuracy on labeled datasets
+- [x] Initial synthetic correlation regression benchmark
+- [x] Composite GitHub Action wrapper
 
 Contributions welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
